@@ -1,0 +1,84 @@
+package rs.immune;
+
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.facts.CascadeLink;
+import rs.immune.results.ImmuneResponse;
+
+/*
+ * BACKWARD CHAINING — Drools Query blokovi
+ *
+ * Query invokacija iz pravila (LHS sintaksa):
+ *   pathwayComplete( "TH1"; )          // oba argumenta su ulaz, bez izlaznih
+ *   canReach( "ANTIGEN_DETECT", "IFNg_AMP"; )
+ *
+ * Programska invokacija (za testove):
+ *   QueryResults r = session.getQueryResults("pathwayComplete", "TH1");
+ *   assertTrue(r.iterator().hasNext());
+ *
+ * Backward chaining znaci: engine dokazuje upit "unazad" pretrazivanjem
+ * radne memorije, kao Prolog SLD rezolucija. Rekurzivni upit canReach/2
+ * kreira pravi pozivni stek unazad.
+ */
+
+// ─── Upit 1: Da li je odabrani T-celijski put kompletan? ─────────────────────
+// Nerekurzivni (konzumacijski) upit — proverava da li su svi preduslovi
+// za odredjeni fenotip prisutni u radnoj memoriji.
+// Primer: pathwayComplete( "TH1"; ) — vraca true ako Cd4PathwayActive,
+// Th1Differentiation i InflammatoryBias su svi u radnoj memoriji.
+query "pathwayComplete" (String $name)
+    ( eval($name.equals("TH1"))  and Cd4PathwayActive() and Th1Differentiation()  and InflammatoryBias()   )
+    or
+    ( eval($name.equals("TH2"))  and Cd4PathwayActive() and Th2Differentiation()  and HumoralBias()        )
+    or
+    ( eval($name.equals("TH17")) and Cd4PathwayActive() and Th17Differentiation() and MucosalDefenseBias() )
+    or
+    ( eval($name.equals("TREG")) and Cd4PathwayActive() and TregDifferentiation() and SuppressionBias()    )
+    or
+    ( eval($name.equals("CD8"))  and Cd8PathwayActive() and CtlActivation()                                )
+end
+
+// ─── Upit 2: Rekurzivni upit za traversal kaskadnog grafa ───────────────────
+// CascadeLink(source, target) reprezentuje jednu vezu u signalnom grafu.
+// Graf se inicijalizuje pravilom R0 u level1_signal_rules.drl.
+//
+// Bazni slucaj:  canReach($a, $b) ako postoji direktna CascadeLink($a → $b)
+// Rekurzivni sl: canReach($a, $c) ako postoji $b: CascadeLink($a → $b) i canReach($b, $c)
+//
+// Primer: canReach("ANTIGEN_DETECT", "IFNg_AMP"; ) dokazuje:
+//   ANTIGEN_DETECT → CD4_PRIMING → TH1_BIAS → CTL_SUPPORT → IFNg_AMP  (dubina 4)
+query "canReach" (String $from, String $to)
+    CascadeLink( source == $from, target == $to )
+    or
+    ( CascadeLink( source == $from, $mid : target ) and canReach( $mid, $to; ) )
+end
+
+// ─── Pravilo R_Q.1 — koristi pathwayComplete upit ──────────────────────────
+rule "R_Q.1 - Backward chaining: verifikuj Th1 putanju putem upita"
+    salience 8
+    no-loop true
+    when
+        pathwayComplete( "TH1"; )
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, recommendations contains "pathway_verified_by_query" ) )
+    then
+        modify( $r ) {
+            addRecommendation( "pathway_verified_by_query" )
+        }
+        System.out.println("[BACKWARD-CHAIN] R_Q.1: pathwayComplete(TH1) dokazano");
+end
+
+// ─── Pravilo R_Q.2 — koristi rekurzivni canReach upit ───────────────────────
+rule "R_Q.2 - Backward chaining: dokazi da IFNg_AMP je dosezna iz ANTIGEN_DETECT"
+    salience 8
+    no-loop true
+    when
+        canReach( "ANTIGEN_DETECT", "IFNg_AMP"; )
+        Th1Differentiation()
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, recommendations contains "ifng_cascade_confirmed" ) )
+    then
+        modify( $r ) {
+            addRecommendation( "ifng_cascade_confirmed" )
+        }
+        System.out.println("[BACKWARD-CHAIN] R_Q.2: canReach(ANTIGEN_DETECT,IFNg_AMP) dokazano rekurzivno");
+end

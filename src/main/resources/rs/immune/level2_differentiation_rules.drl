@@ -1,0 +1,85 @@
+package rs.immune;
+
+import rs.immune.facts.CytokineEnvironment;
+import rs.immune.facts.IntermediateFacts.*;
+
+/*
+ * NIVO 2 - Pravila selekcije diferencijacije T-celija
+ *
+ * Ova pravila se okidaju ISKLJUCIVO na medjucinjenicama koje je
+ * asertovao nivo 1 (Cd4PathwayActive, Cd8PathwayActive, itd.)
+ * u kombinaciji s CytokineEnvironment.
+ *
+ * salience 50 - okida se posle nivoa 1 (100), pre nivoa 3 (10).
+ */
+
+rule "R2.1 - Th1 diferencijacija (IL-12 + IFN-g okruzenje)"
+    salience 50
+    when
+        Cd4PathwayActive()
+        CytokineEnvironment( il12Present == true,
+                             ifngPresent == true )
+    then
+        insert( new Th1Differentiation() );
+        insert( new InflammatoryBias() );
+        System.out.println("[NIVO 2] R2.1 okinut: CD4 + IL-12 + IFN-g -> Th1Differentiation, InflammatoryBias");
+end
+
+rule "R2.2 - Th2 diferencijacija (IL-4 bez IL-12)"
+    salience 50
+    when
+        Cd4PathwayActive()
+        CytokineEnvironment( il4Present == true,
+                             il12Present == false )
+    then
+        insert( new Th2Differentiation() );
+        insert( new HumoralBias() );
+        System.out.println("[NIVO 2] R2.2 okinut: CD4 + IL-4 (bez IL-12) -> Th2Differentiation, HumoralBias");
+end
+
+rule "R2.3 - Th17 diferencijacija (IL-6 + TGF-b, umereno opterecenje)"
+    salience 50
+    when
+        Cd4PathwayActive()
+        CytokineEnvironment( il6Present == true,
+                             tgfbPresent == true )
+        not StrongPrimingSignal()
+    then
+        insert( new Th17Differentiation() );
+        insert( new MucosalDefenseBias() );
+        System.out.println("[NIVO 2] R2.3 okinut: CD4 + IL-6 + TGF-b (bez jakog signala) -> Th17Differentiation");
+end
+
+rule "R2.4 - Treg diferencijacija (TGF-b + IL-10, tolerancijski kontekst)"
+    salience 50
+    when
+        Cd4PathwayActive()
+        TolerancePathwayCandidate()
+        CytokineEnvironment( tgfbPresent == true,
+                             il10Present == true,
+                             il6Present  == false )
+    then
+        insert( new TregDifferentiation() );
+        insert( new SuppressionBias() );
+        System.out.println("[NIVO 2] R2.4 okinut: CD4 + tolerance + TGF-b + IL-10 -> TregDifferentiation");
+end
+
+rule "R2.5 - CTL aktivacija (CD8 + IL-12)"
+    salience 50
+    when
+        Cd8PathwayActive()
+        CytokineEnvironment( il12Present == true )
+    then
+        insert( new CtlActivation() );
+        System.out.println("[NIVO 2] R2.5 okinut: CD8 + IL-12 -> CtlActivation");
+end
+
+rule "R2.6 - Ubrzana B-celijska pomoc (recall + CD4)"
+    salience 50
+    when
+        RecallResponseMode()
+        Cd4PathwayActive()
+    then
+        insert( new AcceleratedBCellHelp() );
+        System.out.println("[NIVO 2] R2.6 okinut: recall + CD4 -> AcceleratedBCellHelp");
+end

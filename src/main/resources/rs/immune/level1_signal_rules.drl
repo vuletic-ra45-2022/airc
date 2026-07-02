@@ -1,0 +1,135 @@
+package rs.immune;
+
+import rs.immune.facts.AntigenFact;
+import rs.immune.facts.AntigenFact.AntigenType;
+import rs.immune.facts.AntigenFact.MhcClass;
+import rs.immune.facts.AntigenFact.Load;
+import rs.immune.facts.PatientHistory;
+import rs.immune.facts.PatientHistory.ExposureStatus;
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.facts.CascadeLink;
+import rs.immune.facts.CytokineSignal;
+import rs.immune.facts.CytokineEnvironment;
+
+/*
+ * NIVO 1 - Pravila aktivacije APC i klasifikacije signala
+ *
+ * Ova pravila se okidaju ISKLJUCIVO nad ulaznim cinjenicama
+ * (AntigenFact, PatientHistory).
+ *
+ * Svako pravilo asertuje jednu ili vise cinjenica koje postaju
+ * dostupna pravilima nivoa 2. Nivo 2 ne vidi sirove ulaze.
+ *
+ * salience: visi broj = visi prioritet. Koristimo 100 za nivo 1
+ * da bismo garantovali da se izvrsi pre nivoa 2 (salience 50)
+ * i nivoa 3 (salience 10).
+ */
+
+// R0 - Inicijalizuj kaskadni graf za backward chaining query canReach/2.
+// Salience 200: pre svih ostalih pravila, insertuje se samo jednom (not CascadeLink()).
+rule "R0 - Inicijalizuj kaskadni graf signalne transdukcije"
+    salience 200
+    when
+        not CascadeLink()
+    then
+        insert( new CascadeLink("ANTIGEN_DETECT", "CD4_PRIMING") );
+        insert( new CascadeLink("ANTIGEN_DETECT", "CD8_PRIMING") );
+        insert( new CascadeLink("CD4_PRIMING",    "TH1_BIAS")    );
+        insert( new CascadeLink("CD4_PRIMING",    "TH2_BIAS")    );
+        insert( new CascadeLink("CD4_PRIMING",    "TH17_BIAS")   );
+        insert( new CascadeLink("TH1_BIAS",       "CTL_SUPPORT") );
+        insert( new CascadeLink("TH1_BIAS",       "IgG_OPS")     );
+        insert( new CascadeLink("TH2_BIAS",       "IgE_PROD")    );
+        insert( new CascadeLink("CD8_PRIMING",    "CTL_KILL")    );
+        insert( new CascadeLink("CTL_SUPPORT",    "IFNg_AMP")    );
+        System.out.println("[R0] Kaskadni graf inicijalizovan (10 veza)");
+end
+
+rule "R1.1 - Virus na MHC I aktivira CD8 putanju"
+    salience 100
+    when
+        AntigenFact( type == AntigenType.VIRUS,
+                     mhcClass == MhcClass.MHC_I )
+    then
+        insert( new Cd8PathwayActive() );
+        System.out.println("[NIVO 1] R1.1 okinut: virus + MHC I -> Cd8PathwayActive");
+end
+
+rule "R1.2 - Ekstracelularne pretnje na MHC II aktiviraju CD4 putanju"
+    salience 100
+    when
+        AntigenFact( mhcClass == MhcClass.MHC_II,
+                     type == AntigenType.EXTRACELLULAR_BACTERIA
+                  || type == AntigenType.PARASITE
+                  || type == AntigenType.FUNGUS )
+    then
+        insert( new Cd4PathwayActive() );
+        System.out.println("[NIVO 1] R1.2 okinut: ekstracelularna pretnja + MHC II -> Cd4PathwayActive");
+end
+
+rule "R1.2b - Intracelularne bakterije aktiviraju CD4 i IntracellularThreat"
+    salience 100
+    when
+        AntigenFact( type == AntigenType.INTRACELLULAR_BACTERIA,
+                     mhcClass == MhcClass.MHC_II )
+    then
+        insert( new Cd4PathwayActive() );
+        insert( new IntracellularThreat() );
+        System.out.println("[NIVO 1] R1.2b okinut: intracellular_bacteria + MHC II -> Cd4PathwayActive, IntracellularThreat");
+end
+
+rule "R1.3 - Sopstveni peptid oznacava rizik od autoimunosti"
+    salience 100
+    when
+        AntigenFact( type == AntigenType.SELF_PEPTIDE )
+    then
+        insert( new TolerancePathwayCandidate() );
+        insert( new AutoimmuneRiskFlag() );
+        System.out.println("[NIVO 1] R1.3 okinut: self_peptide -> TolerancePathwayCandidate, AutoimmuneRiskFlag");
+end
+
+// R1.3b - Sopstveni peptid prezentovan na MHC II aktivira CD4 putanju.
+// Ovo je mehanizam autoimune bolesti: autoreaktivne CD4 celije prepoznaju
+// sopstveni peptid na MHC II, pokrece Th diferencijaciju.
+rule "R1.3b - Sopstveni peptid na MHC II aktivira CD4 putanju"
+    salience 100
+    when
+        AntigenFact( type == AntigenType.SELF_PEPTIDE, mhcClass == MhcClass.MHC_II )
+    then
+        insert( new Cd4PathwayActive() );
+        System.out.println("[NIVO 1] R1.3b okinut: self_peptide + MHC_II -> Cd4PathwayActive (autoimuni mehanizam)");
+end
+
+rule "R1.4 - Visoko opterecenje asertuje StrongPrimingSignal"
+    salience 100
+    when
+        AntigenFact( load == Load.HIGH )
+    then
+        insert( new StrongPrimingSignal() );
+        System.out.println("[NIVO 1] R1.4 okinut: visoko opterecenje -> StrongPrimingSignal");
+end
+
+rule "R1.5 - Memorijska izlozenost aktivira recall rezim"
+    salience 100
+    when
+        PatientHistory( priorExposure == ExposureStatus.MEMORY )
+    then
+        insert( new RecallResponseMode() );
+        System.out.println("[NIVO 1] R1.5 okinut: memory -> RecallResponseMode");
+end
+
+// R1.6 - Dekomponuje CytokineEnvironment u individualne CytokineSignal cinjenice.
+// Ovo omogucava accumulate da broji citokine po vrsti (R_ACC.2 u accumulate_rules.drl).
+rule "R1.6 - Dekomponuj CytokineEnvironment u individualne CytokineSignal fakta"
+    salience 100
+    when
+        $cy : CytokineEnvironment()
+    then
+        if ($cy.isIl12Present())  insert( new CytokineSignal("IL-12", true)  );
+        if ($cy.isIfngPresent())  insert( new CytokineSignal("IFN-g", true)  );
+        if ($cy.isIl6Present())   insert( new CytokineSignal("IL-6",  true)  );
+        if ($cy.isTgfbPresent())  insert( new CytokineSignal("TGF-b", false) );
+        if ($cy.isIl10Present())  insert( new CytokineSignal("IL-10", false) );
+        if ($cy.isIl4Present())   insert( new CytokineSignal("IL-4",  false) );
+        System.out.println("[NIVO 1] R1.6 okinut: CytokineEnvironment dekomponovan u CytokineSignal fakta");
+end

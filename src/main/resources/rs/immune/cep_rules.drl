@@ -1,0 +1,56 @@
+package rs.immune;
+
+import rs.immune.facts.AntigenFact;
+import rs.immune.facts.AntigenFact.Load;
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.results.ImmuneResponse;
+
+/*
+ * CEP PRAVILA — Complex Event Processing
+ *
+ * AntigenFact je tretiran kao CEP dogadjaj putem DRL declare bloka.
+ * KBase vec koristi eventProcessingMode="stream" (kmodule.xml).
+ *
+ * Produkicja: REALTIME sat (podrazumevano) — sistemsko vreme se koristi automatski.
+ * Testovi:    PSEUDO sat putem KieSessionConfiguration + ClockTypeOption("pseudo")
+ *             omogucava deterministicno napredovanje vremena.
+ *             Koristiti ImmuneClassifier.newCepSession() u testovima.
+ *
+ * Demonstrira:
+ *   R_CEP.1 — sliding window: 2+ HIGH antigena u 10 minuta → AntigenBurst
+ *   R_CEP.2 — klinicki alarm kao posledica AntigenBurst dogadjaja
+ */
+
+declare AntigenFact
+    @role( event )
+    @timestamp( timestamp )
+    @expires( 2h )
+end
+
+rule "R_CEP.1 - Detektuj burst: 2+ HIGH-load antigena u 10-minutnom prozoru"
+    salience 100
+    when
+        $n : Number( intValue() >= 2 ) from accumulate(
+            $a : AntigenFact( load == Load.HIGH ) over window:time( 10m ),
+            count($a)
+        )
+        not AntigenBurst()
+    then
+        insert( new AntigenBurst($n.intValue()) );
+        System.out.println("[CEP] R_CEP.1: " + $n + " HIGH antigena u 10 min → AntigenBurst");
+end
+
+rule "R_CEP.2 - Akutni antigenski napad — klinicki alarm"
+    salience 9
+    no-loop true
+    when
+        AntigenBurst( $n : count )
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, alarms contains "ACUTE_ANTIGEN_BURST" ) )
+    then
+        modify( $r ) {
+            addAlarm( "ACUTE_ANTIGEN_BURST" ),
+            addRecommendation( "burst_" + $n + "_HIGH_antigena_hitna_imuno_pratnja" )
+        }
+        System.out.println("[CEP] R_CEP.2: AntigenBurst → klinicki alarm dodat");
+end

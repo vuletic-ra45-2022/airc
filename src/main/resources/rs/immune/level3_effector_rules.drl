@@ -1,0 +1,197 @@
+package rs.immune;
+
+import rs.immune.results.ImmuneResponse;
+import rs.immune.results.ImmuneResponse.Phenotype;
+
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.facts.IntermediateFacts.ThreatLevel.Level;
+
+/*
+ * NIVO 3 - Pravila efektorskog odgovora i finalne klasifikacije
+ *
+ * Pravila nivoa 3 modifikuju ImmuneResponse objekat koji je 
+ * prazan na pocetku.
+ *
+ * salience 10 - najnizi prioritet, okida se poslednji.
+ */
+
+// R3.1 - Th1 fenotip: inflamatorni efektori
+//        Makrofagna aktivacija, CTL podrska, IgG opsonizacija.
+//        Najefikasniji odgovor na intracelularne patogene.
+rule "R3.1 - Th1 fenotip i efektori"
+    salience 10
+    no-loop true
+    when
+        Th1Differentiation()
+        InflammatoryBias()
+        $r : ImmuneResponse( phenotype == Phenotype.UNRESOLVED )
+    then
+        modify( $r ) {
+            setPhenotype( Phenotype.TH1_RESPONSE ),
+            setPathogenTarget( "intracelularne bakterije / virusi" ),
+            addEffector( "macrophage_activation" ),
+            addEffector( "CTL_support" ),
+            addEffector( "IgG_opsonization" ),
+            addRecommendation( "monitor_cytokine_levels_48h" )
+        }
+        System.out.println("[NIVO 3] R3.1 okinut: Th1 + InflammatoryBias -> TH1_RESPONSE");
+end
+
+// R3.2 - Th2 fenotip: humoralni / alergijski efektori
+//        IgE produkcija, eozinofilna regrutacija, mastociti.
+//        Efikasan protiv parazita, osnova alergija.
+rule "R3.2 - Th2 fenotip i efektori"
+    salience 10
+    no-loop true
+    when
+        Th2Differentiation()
+        HumoralBias()
+        $r : ImmuneResponse( phenotype == Phenotype.UNRESOLVED )
+    then
+        modify( $r ) {
+            setPhenotype( Phenotype.TH2_RESPONSE ),
+            setPathogenTarget( "paraziti / alergeni" ),
+            addEffector( "IgE_production" ),
+            addEffector( "eosinophil_recruitment" ),
+            addEffector( "mast_cell_activation" ),
+            addRecommendation( "monitor_for_allergic_sensitization" )
+        }
+        System.out.println("[NIVO 3] R3.2 okinut: Th2 + HumoralBias -> TH2_RESPONSE");
+end
+
+// R3.3 - Th17 fenotip: mukozna odbrana
+//        Neutrofilna regrutacija i mukozni IgA.
+//        Kljucan za odbranu na povrsinama tela.
+rule "R3.3 - Th17 fenotip i efektori"
+    salience 10
+    no-loop true
+    when
+        Th17Differentiation()
+        MucosalDefenseBias()
+        $r : ImmuneResponse( phenotype == Phenotype.UNRESOLVED )
+    then
+        modify( $r ) {
+            setPhenotype( Phenotype.TH17_RESPONSE ),
+            setPathogenTarget( "ekstracelularne bakterije / gljivice" ),
+            addEffector( "neutrophil_recruitment" ),
+            addEffector( "mucosal_IgA" ),
+            addRecommendation( "monitor_for_autoimmune_inflammation" )
+        }
+        System.out.println("[NIVO 3] R3.3 okinut: Th17 + MucosalDefenseBias -> TH17_RESPONSE");
+end
+
+// R3.4 - Treg fenotip: supresija i tolerancija
+//        Opasnost: nepotpuno eliminisanje patogena.
+rule "R3.4 - Treg fenotip i supresija"
+    salience 10
+    no-loop true
+    when
+        TregDifferentiation()
+        SuppressionBias()
+        $r : ImmuneResponse( phenotype == Phenotype.UNRESOLVED )
+    then
+        modify( $r ) {
+            setPhenotype( Phenotype.TREG_RESPONSE ),
+            setPathogenTarget( "sopstveni peptid / tolerancija" ),
+            addEffector( "immune_suppression" ),
+            addEffector( "tolerance_maintenance" ),
+            addRecommendation( "monitor_for_incomplete_pathogen_clearance" )
+        }
+        System.out.println("[NIVO 3] R3.4 okinut: Treg + SuppressionBias -> TREG_RESPONSE");
+end
+
+// R3.5 - CD8 citotoksicni odgovor
+//        Direktno ubijanje inficiranih celija perforinom i
+//        granzimima. Nema potrebe za CD4 signalom.
+rule "R3.5 - CD8 citotoksicni fenotip"
+    salience 10
+    no-loop true
+    when
+        CtlActivation()
+        $r : ImmuneResponse( phenotype == Phenotype.UNRESOLVED )
+    then
+        modify( $r ) {
+            setPhenotype( Phenotype.CD8_CYTOTOXIC_RESPONSE ),
+            setPathogenTarget( "virusom inficirane celije" ),
+            addEffector( "target_cell_killing" ),
+            addEffector( "perforin_granzyme_release" ),
+            addEffector( "apoptosis_induction" )
+        }
+        System.out.println("[NIVO 3] R3.5 okinut: CtlActivation -> CD8_CYTOTOXIC_RESPONSE");
+end
+
+// R3.6 - Alarm: autoimuni rizik + Th1 = opasna kombinacija
+//        Th1 odgovor usmeren ka sopstvenom peptidu je
+//        patogeneza autoimunih bolesti (npr. MS, T1D).
+rule "R3.6 - Alarm: Th1 odgovor na sopstveni peptid"
+    salience 10
+    no-loop true
+    when
+        AutoimmuneRiskFlag()
+        Th1Differentiation()
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, alarms contains "AUTOIMMUNE_RISK_HIGH - Th1 vs sopstveni peptid" ) )
+    then
+        modify( $r ) {
+            addAlarm( "AUTOIMMUNE_RISK_HIGH - Th1 vs sopstveni peptid" ),
+            addRecommendation( "razmotriti imunosupresivnu terapiju" )
+        }
+        System.out.println("[NIVO 3] R3.6 okinut: AutoimmuneRiskFlag + Th1 -> ALARM");
+end
+
+// R3.7 - Memorijski recall + Th1 = konsolidovani odgovor
+//        Postojece memorijske celije ubrzavaju i pojacavaju
+//        odgovor. Pojacivac (booster) verovatno nije potreban.
+rule "R3.7 - Memorijska konsolidacija uz Th1"
+    salience 10
+    no-loop true
+    when
+        AcceleratedBCellHelp()
+        Th1Differentiation()
+        $r : ImmuneResponse( memoryStatus != "recall_consolidated" )
+    then
+        modify( $r ) {
+            setMemoryStatus( "recall_consolidated" ),
+            addRecommendation( "pojacivac verovatno nije potreban" )
+        }
+        System.out.println("[NIVO 3] R3.7 okinut: AcceleratedBCellHelp + Th1 -> memorija konsolidovana");
+end
+
+// R3.8 - FORWARD CHAINING: terminalni Hop 4 u eksplicitnom lancu
+//   Hop 1 (sal.100): AntigenFact → IntracellularThreat + StrongPrimingSignal
+//   Hop 2 (sal. 75): IntracellularThreat+StrongPrimingSignal → ThreatLevel(CRITICAL)
+//   Hop 3 (sal. 50): CytokineEnvironment(IL12+IFNg) → Th1Differentiation
+//   Hop 4 (sal. 10): ThreatLevel(CRITICAL) + Th1Differentiation → klinicki alarm
+rule "R3.8 - Forward chain Hop 4: kriticna intracelularna pretnja + Th1"
+    salience 10
+    no-loop true
+    when
+        ThreatLevel( level == Level.CRITICAL )
+        Th1Differentiation()
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, alarms contains "CRITICAL_INTRACELLULAR_THREAT" ) )
+    then
+        modify( $r ) {
+            addAlarm( "CRITICAL_INTRACELLULAR_THREAT" ),
+            addRecommendation( "hitna_imunolosska_intervencija" )
+        }
+        System.out.println("[FORWARD-CHAIN] R3.8: ThreatLevel(CRITICAL)+Th1 → kritican alarm (Hop 4)");
+end
+
+// R3.9 - FORWARD CHAINING: CrossArmedResponse efektori
+//   Konvergentni forward chain: CtlActivation + Th1Differentiation → CrossArmedResponse → efektori
+rule "R3.9 - Cross-armed efektori (forward chain terminacija)"
+    salience 10
+    no-loop true
+    when
+        CrossArmedResponse()
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, expectedEffectors contains "NK_cell_coordination" ) )
+    then
+        modify( $r ) {
+            addEffector( "NK_cell_coordination" ),
+            addEffector( "IFNg_amplification" ),
+            addRecommendation( "cross_armed_surveillance_48h" )
+        }
+        System.out.println("[FORWARD-CHAIN] R3.9: CrossArmedResponse → cross-armed efektori");
+end

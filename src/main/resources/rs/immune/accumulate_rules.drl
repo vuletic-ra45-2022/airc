@@ -1,0 +1,77 @@
+package rs.immune;
+
+import rs.immune.facts.AntigenFact;
+import rs.immune.facts.CytokineSignal;
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.results.ImmuneResponse;
+
+/*
+ * ACCUMULATE PRAVILA
+ *
+ * Demonstrira dve razlicite upotrebe accumulate funkcije:
+ *
+ * 1. Akumulacija AntigenFact objekata → CoInfectionBurden
+ *    Proverava koliko razlicitih antigena je istovremeno u radnoj memoriji.
+ *    Aktivno u scenariju sa vise antigena (classify(AntigenFact[], ...)).
+ *
+ * 2. Akumulacija CytokineSignal cinjenica → CytokineStormRisk
+ *    CytokineSignal fakti su dekomponovani iz CytokineEnvironment od strane R1.6.
+ *    Broji pro-inflamatorne citokine i detektuje rizik od citokin-oluje.
+ *
+ * Salience 95: posle L1 (100, ukljucujuci R1.6 koji insertuje CytokineSignal),
+ * ali pre L2 (50) — da bi CytokineStormRisk bio dostupan L3 pravilima.
+ */
+
+rule "R_ACC.1 - Accumulate: ko-infekcija (>= 2 antigena u sesiji)"
+    salience 95
+    when
+        $count : Number( intValue() >= 2 ) from accumulate(
+            $af : AntigenFact(),
+            count($af)
+        )
+    then
+        insert( new CoInfectionBurden($count.intValue()) );
+        System.out.println("[ACCUMULATE] R_ACC.1: " + $count + " antigena → CoInfectionBurden");
+end
+
+rule "R_ACC.2 - Accumulate: rizik od citokin-oluje (>= 3 pro-inflamatorna signala)"
+    salience 95
+    when
+        $proCount : Number( intValue() >= 3 ) from accumulate(
+            $cs : CytokineSignal( proInflammatory == true ),
+            count($cs)
+        )
+    then
+        insert( new CytokineStormRisk($proCount.intValue()) );
+        System.out.println("[ACCUMULATE] R_ACC.2: " + $proCount + " pro-inflamatornih signala → CytokineStormRisk");
+end
+
+rule "R_ACC.3 - Ko-infekcija alarm"
+    salience 9
+    no-loop true
+    when
+        CoInfectionBurden( $n : count )
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, alarms contains "CO_INFECTION_DETECTED" ) )
+    then
+        modify( $r ) {
+            addAlarm( "CO_INFECTION_DETECTED" ),
+            addRecommendation( "ko_infekcija_" + $n + "_antigena_protokol" )
+        }
+        System.out.println("[ACCUMULATE] R_ACC.3: ko-infekcija alarm dodat (" + $n + " antigena)");
+end
+
+rule "R_ACC.4 - Citokin-oluja alarm"
+    salience 9
+    no-loop true
+    when
+        CytokineStormRisk( $n : count )
+        $r : ImmuneResponse()
+        not( ImmuneResponse( this == $r, alarms contains "CYTOKINE_STORM_RISK" ) )
+    then
+        modify( $r ) {
+            addAlarm( "CYTOKINE_STORM_RISK" ),
+            addRecommendation( "citokin_storm_" + $n + "_signala_razmotriti_terapiju" )
+        }
+        System.out.println("[ACCUMULATE] R_ACC.4: citokin-oluja alarm dodat (" + $n + " signala)");
+end

@@ -1,0 +1,29 @@
+package rs.immune;
+
+import rs.immune.facts.IntermediateFacts.*;
+
+/*
+ * NIVO 2b — Cross-armed odgovor (salience 45)
+ *
+ * FORWARD CHAINING — Hop 3 u eksplicitnom lancu:
+ *
+ *   Hop 1 (sal.100): AntigenFact(VIRUS, MHC_I+IL-12) → Cd8PathwayActive + Cd4PathwayActive
+ *   Hop 2 (sal. 75): Cd4/Cd8 → ThreatLevel(LOW)  [ili drugi nivo]
+ *   Hop 3 (sal. 50): Cd8PathwayActive + IL-12 → CtlActivation
+ *                    Cd4PathwayActive + IL-12+IFNg → Th1Differentiation
+ *   Hop 3.5(sal.45): CtlActivation + Th1Differentiation → CrossArmedResponse  ← OVO PRAVILO
+ *   Hop 4 (sal. 10): CrossArmedResponse → dodatni efektori (R3.8)
+ *
+ * CrossArmedResponse zahteva DVA L2 fakta istovremeno, cime demonstrira
+ * konvergentni forward chaining: vise L2 grana se spajaju u jedan L3 izlaz.
+ */
+
+rule "R2b.1 - Cross-armed odgovor: CTL i Th1 put istovremeno aktivni"
+    salience 45
+    when
+        CtlActivation()
+        Th1Differentiation()
+    then
+        insert( new CrossArmedResponse() );
+        System.out.println("[FORWARD-CHAIN] R2b.1: CtlActivation+Th1Differentiation → CrossArmedResponse");
+end

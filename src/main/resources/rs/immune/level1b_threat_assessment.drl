@@ -1,0 +1,59 @@
+package rs.immune;
+
+import rs.immune.facts.IntermediateFacts.*;
+import rs.immune.facts.IntermediateFacts.ThreatLevel.Level;
+
+/*
+ * NIVO 1b — Procena nivoa pretnje (salience 75)
+ *
+ * FORWARD CHAINING: eksplicitni Hop 2 u kaskadi
+ *
+ *   Hop 1 (sal.100): AntigenFact → Cd4/Cd8PathwayActive, IntracellularThreat, StrongPrimingSignal
+ *   Hop 2 (sal. 75): Intermedijarni L1 fakti → ThreatLevel  ← OVA PRAVILA
+ *   Hop 3 (sal. 50): ThreatLevel + CytokineEnvironment → Th1/Th2/... diferencijacija
+ *   Hop 4 (sal. 10): Th1 + ThreatLevel(CRITICAL) → klinicki alarm (R3.8 u level3)
+ *
+ * ThreatLevel je izvedena cinjenica koja summarizuje L1 izlaze u jedan
+ * inspektabilni i provjerljiivi medjuproduzak lanca.
+ */
+
+rule "R1b.1 - ThreatLevel CRITICAL: intracelularna pretnja + visoko opterecenje"
+    salience 75
+    when
+        IntracellularThreat()
+        StrongPrimingSignal()
+    then
+        insert( new ThreatLevel(Level.CRITICAL) );
+        System.out.println("[FORWARD-CHAIN] R1b.1: IntracellularThreat+StrongPrimingSignal → ThreatLevel(CRITICAL)");
+end
+
+rule "R1b.2 - ThreatLevel HIGH: intracelularna pretnja, umereno opterecenje"
+    salience 75
+    when
+        IntracellularThreat()
+        not StrongPrimingSignal()
+    then
+        insert( new ThreatLevel(Level.HIGH) );
+        System.out.println("[FORWARD-CHAIN] R1b.2: IntracellularThreat (umereno) → ThreatLevel(HIGH)");
+end
+
+rule "R1b.3 - ThreatLevel ELEVATED: ekstracelularna CD4 pretnja"
+    salience 75
+    when
+        Cd4PathwayActive()
+        not IntracellularThreat()
+        not StrongPrimingSignal()
+    then
+        insert( new ThreatLevel(Level.ELEVATED) );
+        System.out.println("[FORWARD-CHAIN] R1b.3: Cd4PathwayActive (bez intracelularne) → ThreatLevel(ELEVATED)");
+end
+
+rule "R1b.4 - ThreatLevel LOW: virusna infekcija na CD8 putu, bez CD4"
+    salience 75
+    when
+        Cd8PathwayActive()
+        not Cd4PathwayActive()
+    then
+        insert( new ThreatLevel(Level.LOW) );
+        System.out.println("[FORWARD-CHAIN] R1b.4: Cd8PathwayActive samo → ThreatLevel(LOW)");
+end
